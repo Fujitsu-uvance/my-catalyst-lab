@@ -7,13 +7,36 @@ import { FragmentOf, graphql, VariablesOf } from '~/client/graphql';
 
 const FaqMetafieldsFragment = graphql(`
   fragment FaqMetafieldsFragment on Product {
-
+    name
+    metafields(namespace: $namespace, first: $limit, after: $after) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      edges {
+        node {
+          key
+          value
+        }
+      }
+    }
   }
 `);
 
 const MetafieldsQuery = graphql(
   `
-
+    query getProductFaqMetafields(
+      $productId: Int!, 
+      $namespace: String!,
+      $limit: Int, 
+      $after: String
+    ) {
+      site {
+        product(entityId: $productId) {
+          ...FaqMetafieldsFragment
+        }
+      }
+    }
   `,
   [FaqMetafieldsFragment]
 );
@@ -21,8 +44,29 @@ const MetafieldsQuery = graphql(
 const formatFaqs = (
   product: FragmentOf<typeof FaqMetafieldsFragment>
 ) => {
-  return [];
+  const fields = removeEdgesAndNodes(product.metafields);
+
+  return fields
+    .map((field) => {
+      try {
+        return FaqMetafield.parse({
+          ...JSON.parse(field.value),
+          key: field.key,
+        });
+      } catch (err) {
+        console.log(err);
+        
+        return { key: '', question: '', answer: '' };
+      }
+    })
+    .filter((field) => field.key.trim().length > 0);
 }
+
+const FaqMetafield = z.object({
+  key: z.string(),
+  question: z.string(),
+  answer: z.string(),
+});
 
 const formatFaqsCollection = (
   product: FragmentOf<typeof FaqMetafieldsFragment>
@@ -41,11 +85,30 @@ type Variables = Omit<VariablesOf<typeof MetafieldsQuery>, 'namespace'>
 
 const getProductFaqMetafields = cache(
   async (variables: Variables) => {
-    return Promise.resolve({
-      productName: null,
-      endCursor: null,
-      faqs: [],
+    
+    function sleep(ms: number) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+  
+    await sleep(5000);
+
+    const { locale, ...queryVariables } = variables;
+
+    const response = await client.fetch({
+      document: MetafieldsQuery,
+      variables: {
+        ...queryVariables,
+        namespace: `FAQ|en`,
+      },
     });
+
+    const product = response.data.site.product;
+
+    if (!product?.metafields) {
+      return { productName: '', endCursor: null, faqs: [] };
+    }
+
+    return formatFaqsCollection(product);
   }
 );
 
